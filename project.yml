@@ -33,6 +33,11 @@ targets:
       - path: Shared
     info:
       path: CallerIDExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Osama Alkam ID
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.callkit.call-directory
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).CallDirectoryHandler
     entitlements:
       path: CallerIDExtension/CallerIDExtension.entitlements
     settings:
