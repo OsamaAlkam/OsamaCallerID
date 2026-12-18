@@ -10,6 +10,21 @@ struct ContentView: View {
     private let cardBg = Color(red: 0.09, green: 0.13, blue: 0.24)
 
     var body: some View {
+        TabView {
+            directoryTab
+                .tabItem {
+                    Label("Directory", systemImage: "person.2.fill")
+                }
+
+            LookupView(viewModel: viewModel)
+                .tabItem {
+                    Label("Lookup", systemImage: "magnifyingglass")
+                }
+        }
+        .tint(goldAccent)
+    }
+
+    private var directoryTab: some View {
         NavigationStack {
             ZStack {
                 navyBg.ignoresSafeArea()
