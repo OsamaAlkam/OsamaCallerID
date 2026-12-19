@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LookupView: View {
     @ObservedObject var viewModel: CallerViewModel
+    @Environment(\.openURL) private var openURL
 
     @State private var phoneInput = ""
     @State private var result: LookupResult?
@@ -9,6 +10,7 @@ struct LookupView: View {
     @State private var errorMessage: String?
     @State private var customNameToSave = ""
     @State private var saveConfirmation: String?
+    @State private var showingAPISettings = false
 
     private let lookupService = NumberLookupService()
     private let goldAccent = Color(red: 0.88, green: 0.75, blue: 0.45)
@@ -46,6 +48,19 @@ struct LookupView: View {
                 }
             }
             .navigationTitle("Number Lookup")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingAPISettings = true
+                    } label: {
+                        Image(systemName: "gearshape.fill")
+                            .foregroundStyle(goldAccent)
+                    }
+                }
+            }
+            .sheet(isPresented: $showingAPISettings) {
+                LookupAPISettingsSheet(goldAccent: goldAccent)
+            }
         }
         .tint(goldAccent)
     }
@@ -136,6 +151,38 @@ struct LookupView: View {
                 }
             }
 
+            // One-tap Quick Check buttons (WhatsApp & Google)
+            HStack(spacing: 10) {
+                Button {
+                    if let url = URL(string: "https://wa.me/\(item.normalizedNumber)") {
+                        openURL(url)
+                    }
+                } label: {
+                    Label("WhatsApp", systemImage: "message.fill")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(Color.green.opacity(0.2))
+                        .foregroundStyle(.green)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+
+                Button {
+                    let query = item.formattedNumber.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                    if let url = URL(string: "https://www.google.com/search?q=\(query)") {
+                        openURL(url)
+                    }
+                } label: {
+                    Label("Google Search", systemImage: "globe")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(Color.blue.opacity(0.2))
+                        .foregroundStyle(.cyan)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+            }
+
             if item.source != "Caller ID Directory" {
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("Enter name to save to Caller ID", text: $customNameToSave)
@@ -191,6 +238,57 @@ struct LookupView: View {
             } else {
                 result = nil
                 errorMessage = "Enter a valid phone number (e.g. 0791234567 or +962791234567)."
+            }
+        }
+    }
+}
+
+private struct LookupAPISettingsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let goldAccent: Color
+
+    @State private var config = OnlineLookupConfig.load()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Endpoint URL (use {number})", text: $config.endpointURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    SecureField("API Key (optional)", text: $config.apiKey)
+                    TextField("RapidAPI Host (optional)", text: $config.rapidAPIHost)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("Online Reverse-Lookup API")
+                } footer: {
+                    Text("Example RapidAPI URL:\nhttps://truecaller4.p.rapidapi.com/api/v1/getDetails?phone={number}&countryCode=JO")
+                }
+
+                if config.isConfigured {
+                    Section {
+                        Button("Clear API Settings", role: .destructive) {
+                            config = OnlineLookupConfig(endpointURL: "", apiKey: "", rapidAPIHost: "")
+                            config.save()
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Lookup API Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        config.save()
+                        dismiss()
+                    }
+                    .foregroundStyle(goldAccent)
+                }
             }
         }
     }

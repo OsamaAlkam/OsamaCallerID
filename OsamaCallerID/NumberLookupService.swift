@@ -12,6 +12,33 @@ struct LookupResult: Equatable {
     let isBlocked: Bool
 }
 
+struct OnlineLookupConfig: Codable, Equatable {
+    /// Endpoint URL with `{number}` placeholder (e.g. `https://truecaller4.p.rapidapi.com/api/v1/getDetails?phone={number}&countryCode=JO`)
+    var endpointURL: String
+    var apiKey: String
+    var rapidAPIHost: String
+
+    static let storageKey = "online_lookup_config_v1"
+
+    static func load() -> OnlineLookupConfig {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let config = try? JSONDecoder().decode(OnlineLookupConfig.self, from: data) else {
+            return OnlineLookupConfig(endpointURL: "", apiKey: "", rapidAPIHost: "")
+        }
+        return config
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: Self.storageKey)
+        }
+    }
+
+    var isConfigured: Bool {
+        !endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
 @MainActor
 final class NumberLookupService {
     private let contactStore = CNContactStore()
@@ -65,7 +92,21 @@ final class NumberLookupService {
             )
         }
 
-        // 3. Fallback: unknown name, still return country/carrier info
+        // 3. Check configured Online Caller ID API (if set in Lookup Settings)
+        let config = OnlineLookupConfig.load()
+        if config.isConfigured, let onlineName = await queryOnlineAPI(for: normalized, config: config) {
+            return LookupResult(
+                normalizedNumber: normalized,
+                formattedNumber: formatted,
+                name: onlineName,
+                source: "Online Lookup API",
+                category: .other,
+                carrierOrRegion: regionInfo,
+                isBlocked: false
+            )
+        }
+
+        // 4. Fallback: unknown name, still return country/carrier info
         return LookupResult(
             normalizedNumber: normalized,
             formattedNumber: formatted,
@@ -75,6 +116,72 @@ final class NumberLookupService {
             carrierOrRegion: regionInfo,
             isBlocked: false
         )
+    }
+
+    private func queryOnlineAPI(for number: CXCallDirectoryPhoneNumber, config: OnlineLookupConfig) async -> String? {
+        let numberString = String(number)
+        let rawTemplate = config.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let urlString: String
+        if rawTemplate.contains("{number}") {
+            urlString = rawTemplate.replacingOccurrences(of: "{number}", with: numberString)
+        } else {
+            let separator = rawTemplate.contains("?") ? "&" : "?"
+            urlString = "\(rawTemplate)\(separator)phone=\(numberString)"
+        }
+
+        guard let url = URL(string: urlString) else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+
+        let trimmedKey = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedHost = config.rapidAPIHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty {
+            if !trimmedHost.isEmpty {
+                request.setValue(trimmedKey, forHTTPHeaderField: "X-RapidAPI-Key")
+                request.setValue(trimmedHost, forHTTPHeaderField: "X-RapidAPI-Host")
+            } else {
+                request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+            }
+        }
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            return Self.extractCallerName(from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    /// Extracts a caller name from common JSON response shapes (`name`, `callerName`,
+    /// `caller_name`, `data.name`, `data[0].name`, `result.name`).
+    private static func extractCallerName(from data: Data) -> String? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) else { return nil }
+
+        func findName(in obj: Any) -> String? {
+            if let dict = obj as? [String: Any] {
+                for key in ["name", "callerName", "caller_name", "fullName", "full_name"] {
+                    if let value = dict[key] as? String {
+                        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty { return trimmed }
+                    }
+                }
+                for nestedKey in ["data", "result", "caller", "person"] {
+                    if let nested = dict[nestedKey], let found = findName(in: nested) {
+                        return found
+                    }
+                }
+            } else if let array = obj as? [Any] {
+                for item in array {
+                    if let found = findName(in: item) { return found }
+                }
+            }
+            return nil
+        }
+
+        return findName(in: json)
     }
 
     private func searchContacts(for targetNumber: CXCallDirectoryPhoneNumber) async -> String? {
